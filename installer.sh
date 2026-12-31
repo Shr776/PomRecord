@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # ============================================================
-#   PomRecord Plugin Installer v1.0
+#   PomRecord Plugin Installer v4.0
 # ============================================================
 #
 #   FHD Event Screen Recorder for Enigma2
@@ -22,7 +22,7 @@
 
 # --- Settings ---
 PLUGIN_NAME="PomRecord"
-PLUGIN_VERSION="1.0"
+PLUGIN_VERSION="4.0"
 PLUGIN_DIR="/usr/lib/enigma2/python/Plugins/Extensions/PomRecord"
 GITHUB_USER="Shr776"
 GITHUB_REPO="PomRecord"
@@ -33,7 +33,7 @@ TEMP_DIR="/tmp/pomrecord_install"
 LOG_FILE="/tmp/pomrecord_install.log"
 
 # Files that must exist, otherwise the installation is aborted
-CRITICAL_FILES="__init__.py plugin.py"
+CRITICAL_FILES="__init__.py plugin.py version.txt"
 
 : > "$LOG_FILE"
 
@@ -90,6 +90,8 @@ if [ ! -s "$LIST_RAW" ]; then
     cat > "$LIST_RAW" <<'FALLBACK_EOF'
 __init__.py
 plugin.py
+updater.py
+version.txt
 setup.py
 bg.png
 intro.png
@@ -210,11 +212,13 @@ else
     echo "    [OK] All downloaded files verified"
 fi
 
+# --- Show version ---
+NEW_VERSION=$(cat "$PLUGIN_DIR/version.txt" 2>/dev/null | head -n 1)
 echo ""
 echo "=========================================="
 echo "  [OK] PomRecord installed successfully!"
 echo "=========================================="
-echo "  Version: $PLUGIN_VERSION"
+echo "  Version: $NEW_VERSION"
 echo "  Path: $PLUGIN_DIR"
 echo "  Files: $OK_COUNT"
 echo ""
