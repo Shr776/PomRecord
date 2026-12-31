@@ -10,7 +10,7 @@ from __future__ import print_function
 import os
 import ssl
 import threading
-from time import sleep
+from time import strftime
 
 from enigma import eTimer
 from Screens.MessageBox import MessageBox
@@ -141,8 +141,7 @@ def check_for_update(session, silent_if_no_update=True, on_no_update=None):
             if on_no_update:
                 on_no_update()
 
-    # start timer after creating it
-    poll_t.timeout.connect(check) if hasattr(poll_t, "timeout") else poll_t.callback.append(check)
+    poll_t.callback.append(check)
     poll_t.start(200, False)
 
 
@@ -188,5 +187,5 @@ def _do_update(session, answer):
         except Exception as e:
             session.open(MessageBox, "Failed to run installer:\n%s" % e, MessageBox.TYPE_ERROR, timeout=5)
 
-    poll_t.timeout.connect(check) if hasattr(poll_t, "timeout") else poll_t.callback.append(check)
+    poll_t.callback.append(check)
     poll_t.start(200, False)
