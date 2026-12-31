@@ -5,6 +5,7 @@ PomRecord - FHD Event Screen Recorder for Enigma2
 - Record naming: rec_fhd_@Vusolo_<Box>_<Image>_YYYYMMDD_HHMMSS
 - Intro/Outro PNG support (ffmpeg concat)
 - Neon UI (matching PomBiss style)
+- Auto-update from GitHub
 - Python 2 & Python 3 compatible
 """
 from __future__ import print_function
@@ -53,6 +54,7 @@ from Components.config import (
 from Plugins.Plugin import PluginDescriptor
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
+from . import updater
 
 PLUGIN_NAME = "PomRecord"
 DEVELOPER = "@Shr776"
@@ -213,7 +215,7 @@ class PomRecordEngine:
         self._grab_bin = self._find_grab()
         self._ffmpeg_bin = shutil.which("ffmpeg")
         self._grab_supports_size = None
-        self.frames = []          # (path, time taken)
+        self.frames = []
         self.paused_at = None
         self.ext = "jpg"
         self._busy_since = None
@@ -290,13 +292,12 @@ class PomRecordEngine:
             return
         self._take_screenshot()
         if config.plugins.pomrecord.mode.value == "keys":
-            return            # from now on only remote keys take pictures
+            return
         fps = max(1, int(config.plugins.pomrecord.fps.value))
         interval_ms = max(200, int(1000 / fps))
         self._auto_timer.start(interval_ms, False)
 
     def pause(self):
-        """Called while the PomRecord screen is open, so its own menu is never recorded."""
         if self.recording and self.paused_at is None:
             self.paused_at = time()
 
@@ -307,7 +308,6 @@ class PomRecordEngine:
         if not self.recording:
             self.last_message = "Not recording"
             return
-        # drop the last seconds: they only show the way to the stop button
         end = (self.paused_at or time()) - int(config.plugins.pomrecord.trim.value)
         self.recording = False
         self.paused_at = None
@@ -337,11 +337,10 @@ class PomRecordEngine:
                 list_path = os.path.join(session_dir, "_frames.txt")
                 with open(list_path, "w") as fh:
                     for i, (path, taken) in enumerate(frames):
-                        # real time between frames; a pause never counts for more than 3 s
                         length = frames[i + 1][1] - taken if i + 1 < len(frames) else 1.0 / fps
                         if not keys_mode:
                             length = min(max(length, 0.04), 3.0)
-                        elif hold == "real":   # your own pace, but a long wait never lasts over 5 s
+                        elif hold == "real":
                             length = min(max(length, 0.3), 5.0) if i + 1 < len(frames) else 2.0
                         else:
                             length = float(hold)
@@ -362,7 +361,7 @@ class PomRecordEngine:
             except Exception as exc:
                 _log("Render error: %s" % exc)
                 self.last_message = "Render error: %s" % exc
-            self.rendering = False   # the screen reads this from its own timer
+            self.rendering = False
 
         t = threading.Thread(target=_worker)
         t.daemon = True
@@ -492,23 +491,21 @@ class PomRecordEngine:
             pass
 
     def _on_key_pressed(self, key, flag=0):
-        # flag 0 = key down, 2 = key held (scrolling). Always return 0 so the key still works.
         if self.recording and not self.paused_at and flag in (0, 2):
             delay = int(config.plugins.pomrecord.debounce_ms.value)
             if not self._shot_timer.isActive():
                 self._shot_timer.start(delay, True)
             if config.plugins.pomrecord.mode.value == "keys":
-                self._auto_timer.start(delay + 1200, True)   # one more look when the screen has settled
+                self._auto_timer.start(delay + 1200, True)
         return 0
 
     def _take_screenshot(self):
-        """Starts grab in the background, so the receiver's menus never freeze."""
         if not self.recording or self.paused_at or not self.session_dir:
             return
         now = time()
         if self._busy_since:
             if now - self._busy_since < 6:
-                self._again = True      # take it as soon as the running grab ends
+                self._again = True
                 return
             self._grabber.kill()
         path = os.path.join(self.session_dir, "frame_%05d.%s" % (int(now * 1000), self.ext))
@@ -532,7 +529,7 @@ class PomRecordEngine:
         if retval == 0 and os.path.exists(path) and os.path.getsize(path) > 0:
             self._keep_or_drop(path, taken)
         elif self.ext == "jpg" and not self.frames:
-            self.ext = "bmp"      # old grab without JPEG support
+            self.ext = "bmp"
         else:
             self.last_message = "grab error (check /tmp/pomrecord.log)"
             _log("grab failed: %s (%s)" % (path, retval))
@@ -541,7 +538,6 @@ class PomRecordEngine:
             self._shot_timer.start(100, True)
 
     def _keep_or_drop(self, path, taken):
-        """No repeated pictures and, if wanted, no empty black screens."""
         with open(path, "rb") as fh:
             data = fh.read()
         digest = hashlib.md5(data).hexdigest()
@@ -679,6 +675,7 @@ class PomRecordScreen(ConfigListScreen, Screen):
                 "menu": self.show_help,
                 "yellow": self.ask_stop_record,
                 "green": self.save_settings,
+                "blue": self._manual_update,
                 "cancel": self.close,
             },
             -2,
@@ -690,6 +687,13 @@ class PomRecordScreen(ConfigListScreen, Screen):
 
         self._build_list()
         self._refresh_status()
+        self.onLayoutFinish.append(self._check_update)
+
+    def _check_update(self):
+        updater.check_for_update(self.session, silent_if_no_update=True)
+
+    def _manual_update(self):
+        updater.check_for_update(self.session, silent_if_no_update=False)
 
     def close(self):
         self._ui_timer.stop()
@@ -778,13 +782,13 @@ class PomRecordScreen(ConfigListScreen, Screen):
         if confirmed:
             self.save_settings()
             recorder.start()
-            self.close()      # back to TV; recording begins
+            self.close()
 
     def ask_stop_record(self):
         if not recorder.recording:
             self.session.open(MessageBox, "No active recording to stop.", MessageBox.TYPE_INFO, timeout=3)
             return
-        recorder.stop_and_render_async()      # no question box: stop at once
+        recorder.stop_and_render_async()
         self._refresh_status()
 
 
